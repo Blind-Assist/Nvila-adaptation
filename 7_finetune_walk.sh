@@ -315,24 +315,28 @@ echo ""
 
 # Get dataset size from training data
 TRAIN_JSON="llava/data/registry/datasets/dataset/train.json"
+VAL_JSON_PATH="llava/data/registry/datasets/dataset/val.json"
+TEST_JSON_PATH="llava/data/registry/datasets/dataset/test.json"
+
+# Check files exist and get counts using Python (more reliable than jq)
+get_json_length() {
+    python3 -c "import json; print(len(json.load(open('$1'))))" 2>/dev/null || echo "0"
+}
+
 if [ -f "$TRAIN_JSON" ]; then
-    TRAIN_SIZE=$(jq length "$TRAIN_JSON" 2>/dev/null || echo "0")
+    TRAIN_SIZE=$(get_json_length "$TRAIN_JSON")
 else
     TRAIN_SIZE="0"
 fi
 
-# Calculate total dataset size (train + val + test)
-VAL_JSON_PATH="llava/data/registry/datasets/dataset/val.json"
-TEST_JSON_PATH="llava/data/registry/datasets/dataset/test.json"
-
 if [ -f "$VAL_JSON_PATH" ]; then
-    VAL_SIZE=$(jq length "$VAL_JSON_PATH" 2>/dev/null || echo "0")
+    VAL_SIZE=$(get_json_length "$VAL_JSON_PATH")
 else
     VAL_SIZE="0"
 fi
 
 if [ -f "$TEST_JSON_PATH" ]; then
-    TEST_SIZE=$(jq length "$TEST_JSON_PATH" 2>/dev/null || echo "0")
+    TEST_SIZE=$(get_json_length "$TEST_JSON_PATH")
 else
     TEST_SIZE="0"
 fi
@@ -365,18 +369,22 @@ OUTPUT_DIR="runs/train/${BASE_NAME}-${TIMESTAMP}"
 # GPU Configuration (adjust based on your hardware)
 export DEFAULT_GPUS_PER_NODE=1  # Number of GPUs to use
 
-# Batch Size Configuration
-# For 48GB GPU (A6000/A100):
-export DEFAULT_GLOBAL_TRAIN_BATCH_SIZE=64
+# ============================================================================
+# Batch Size Configuration - REDUCED FOR MEMORY
+# ============================================================================
+# For A40 (46GB) with video training - use smaller batches
+export DEFAULT_GLOBAL_TRAIN_BATCH_SIZE=8
 export DEFAULT_GRADIENT_ACCUMULATION_STEPS=8
+# Effective batch size = 8 (good for small datasets)
 
+# Alternative configurations:
 # For 24GB GPU (RTX 3090/4090):
-# export DEFAULT_GLOBAL_TRAIN_BATCH_SIZE=32
+# export DEFAULT_GLOBAL_TRAIN_BATCH_SIZE=4
 # export DEFAULT_GRADIENT_ACCUMULATION_STEPS=8
 
-# For 16GB GPU (RTX 4080):
-# export DEFAULT_GLOBAL_TRAIN_BATCH_SIZE=16
-# export DEFAULT_GRADIENT_ACCUMULATION_STEPS=8
+# For 16GB GPU:
+# export DEFAULT_GLOBAL_TRAIN_BATCH_SIZE=2
+# export DEFAULT_GRADIENT_ACCUMULATION_STEPS=16
 
 # Training Configuration
 export FP16=false  # Use BF16 instead for better stability
@@ -405,7 +413,13 @@ echo "🔍 Pre-flight checks..."
 
 # Check if dataset exists
 if [ ! -f "$TRAIN_JSON" ]; then
-    echo "❌ Error: Training dataset not found!"
+    echo "❌ Error: Training dataset not found at $TRAIN_JSON"
+    echo "Please run: ./4_walk_dataset_preparation.sh <size>"
+    exit 1
+fi
+
+if [ "$TRAIN_SIZE" -eq 0 ]; then
+    echo "❌ Error: Training dataset is empty!"
     echo "Please run: ./4_walk_dataset_preparation.sh <size>"
     exit 1
 fi
@@ -416,9 +430,17 @@ if [ ! -f "$VAL_JSON_PATH" ]; then
     exit 1
 fi
 
-# Check if videos directory exists
-if [ ! -d "llava/data/registry/datasets/dataset/videos" ]; then
+# Check if videos directory exists and has files
+VIDEOS_DIR="llava/data/registry/datasets/dataset/videos"
+if [ ! -d "$VIDEOS_DIR" ]; then
     echo "❌ Error: Videos directory not found!"
+    echo "Please run: ./4_walk_dataset_preparation.sh <size>"
+    exit 1
+fi
+
+VIDEO_COUNT=$(ls "$VIDEOS_DIR"/*.mp4 2>/dev/null | wc -l)
+if [ "$VIDEO_COUNT" -eq 0 ]; then
+    echo "❌ Error: No video files found in $VIDEOS_DIR"
     echo "Please run: ./4_walk_dataset_preparation.sh <size>"
     exit 1
 fi
@@ -428,6 +450,7 @@ echo "  Training samples: $TRAIN_SIZE"
 echo "  Validation samples: $VAL_SIZE"
 echo "  Test samples: $TEST_SIZE"
 echo "  Total dataset size: $TOTAL_DATASET_SIZE"
+echo "  Video files: $VIDEO_COUNT"
 echo ""
 
 # Check GPU availability
@@ -438,6 +461,7 @@ fi
 
 GPU_COUNT=$(nvidia-smi --list-gpus | wc -l)
 GPU_INFO=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | head -n1)
+GPU_MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n1)
 
 echo "✅ GPU Configuration:"
 echo "  Available GPUs: $GPU_COUNT"
@@ -467,6 +491,9 @@ fi
 
 # Calculate effective batch size
 PER_DEVICE_BATCH=$((DEFAULT_GLOBAL_TRAIN_BATCH_SIZE / DEFAULT_GPUS_PER_NODE / DEFAULT_GRADIENT_ACCUMULATION_STEPS))
+if [ "$PER_DEVICE_BATCH" -lt 1 ]; then
+    PER_DEVICE_BATCH=1
+fi
 EFFECTIVE_BATCH=$((PER_DEVICE_BATCH * DEFAULT_GPUS_PER_NODE * DEFAULT_GRADIENT_ACCUMULATION_STEPS))
 
 echo "📊 Training Configuration:"
@@ -480,7 +507,7 @@ echo "  │ HF Repo:      $HUGGINGFACE_REPO"
 echo "  │ WandB Name:   $WANDB_NAME"
 echo "  └─────────────────────────────────────────────────────┘"
 echo ""
-echo "  Batch Size Configuration:"
+echo "  Batch Size Configuration (optimized for video training):"
 echo "    Per-device batch size: $PER_DEVICE_BATCH"
 echo "    Gradient accumulation steps: $DEFAULT_GRADIENT_ACCUMULATION_STEPS"
 echo "    Number of GPUs: $DEFAULT_GPUS_PER_NODE"
@@ -489,6 +516,9 @@ echo ""
 echo "  Training will take approximately:"
 if [ "$EFFECTIVE_BATCH" -gt 0 ]; then
     STEPS_PER_EPOCH=$((TRAIN_SIZE / EFFECTIVE_BATCH))
+    if [ "$STEPS_PER_EPOCH" -eq 0 ]; then
+        STEPS_PER_EPOCH=1
+    fi
     TOTAL_STEPS=$((STEPS_PER_EPOCH * 3))
     echo "    Steps per epoch: ~$STEPS_PER_EPOCH"
     echo "    Total steps (3 epochs): ~$TOTAL_STEPS"
@@ -560,7 +590,7 @@ echo "📝 Run configuration saved to: $CONFIG_FILE"
 LOG_FILE="logs/${BASE_NAME}-${TIMESTAMP}.log"
 
 # Run training
-bash scripts/NVILA-Lite/sft.sh \
+bash scripts/NVILA-Lite/sft_walk.sh \
     $MODEL_NAME \
     $TRAIN_DATASET \
     $OUTPUT_DIR \
@@ -615,6 +645,7 @@ if [ $TRAINING_EXIT_CODE -eq 0 ]; then
         
         # Create README.md for HuggingFace model card
         README_FILE="$OUTPUT_DIR/model/README.md"
+        mkdir -p "$OUTPUT_DIR/model"
         cat > "$README_FILE" << EOF
 ---
 license: apache-2.0

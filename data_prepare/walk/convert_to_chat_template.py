@@ -129,6 +129,7 @@ def convert_to_dataset_format(input_path, output_path):
     Convert ground truth to VILA chat template format.
     
     Uses only the "alter" (alert) field for the GPT response.
+    Only includes samples that have videos downloaded (non-empty video_path).
     
     Args:
         input_path: Path to ground_truth.json
@@ -138,7 +139,8 @@ def convert_to_dataset_format(input_path, output_path):
         data = json.load(f)
 
     output = []
-    skipped = 0
+    skipped_no_video = 0
+    skipped_no_alter = 0
     
     print(f"📝 Converting {len(data)} samples to chat template format...")
     print(f"📋 Using navigation prompt for training")
@@ -146,16 +148,17 @@ def convert_to_dataset_format(input_path, output_path):
     
     for item in data:
         try:
-            # Get video path - extract just the filename
-            video_path = item.get("video", item.get("video_path", ""))
+            # Check if video was downloaded (video_path is not empty)
+            video_path = item.get("video_path", "")
+            if not video_path:
+                skipped_no_video += 1
+                continue
             
-            # Extract just the filename from the path
-            if "/" in video_path:
-                video_filename = video_path.split("/")[-1]
-            elif "\\" in video_path:
-                video_filename = video_path.split("\\")[-1]
-            else:
-                video_filename = video_path
+            # Get video filename
+            video_filename = item.get("video", "")
+            if not video_filename:
+                # Extract from video_path
+                video_filename = video_path.split("/")[-1] if "/" in video_path else video_path.split("\\")[-1]
             
             # Ensure .mp4 extension
             if not video_filename.endswith('.mp4'):
@@ -166,8 +169,7 @@ def convert_to_dataset_format(input_path, output_path):
             
             # Skip entries without alter field
             if not alter or alter.strip() == "":
-                print(f"  ⚠️ Skipping entry without alter field: {video_filename}")
-                skipped += 1
+                skipped_no_alter += 1
                 continue
             
             # Use alter as the response (clean it up)
@@ -191,7 +193,6 @@ def convert_to_dataset_format(input_path, output_path):
             
         except Exception as e:
             print(f"⚠️ Error processing item: {e}")
-            skipped += 1
             continue
 
     with open(output_path, 'w') as f:
@@ -199,7 +200,8 @@ def convert_to_dataset_format(input_path, output_path):
     
     print(f"\n✅ Conversion completed:")
     print(f"  Converted: {len(output)} samples")
-    print(f"  Skipped: {skipped} samples")
+    print(f"  Skipped (no video): {skipped_no_video} samples")
+    print(f"  Skipped (no alter): {skipped_no_alter} samples")
     print(f"  Output: {output_path}")
     
     # Print sample for verification

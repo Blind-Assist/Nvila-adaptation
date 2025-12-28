@@ -181,7 +181,6 @@
 
 
 
-
 """
 Split walk dataset into train/validation/test sets.
 
@@ -214,6 +213,19 @@ def split_dataset(input_path, train_path, val_path, test_path,
     total = len(data)
     print(f"📂 Splitting {total} samples...")
     print(f"  Ratios: Train={train_ratio:.0%}, Val={val_ratio:.0%}, Test={1-train_ratio-val_ratio:.0%}")
+    
+    # Handle empty dataset
+    if total == 0:
+        print("⚠️ Warning: Dataset is empty! Creating empty split files.")
+        with open(train_path, 'w') as f:
+            json.dump([], f, indent=4)
+        with open(val_path, 'w') as f:
+            json.dump([], f, indent=4)
+        with open(test_path, 'w') as f:
+            json.dump([], f, indent=4)
+        print(f"\n✅ Empty dataset split completed.")
+        print(f"  Please check dataset preparation - no samples were processed.")
+        return 0, 0, 0
     
     # Shuffle with fixed seed for reproducibility
     random.seed(seed)
@@ -254,7 +266,9 @@ def split_dataset(input_path, train_path, val_path, test_path,
     if train_data:
         sample = train_data[0]
         print(f"  Video: {sample.get('video', 'N/A')}")
-        print(f"  Response: {sample['conversations'][1]['value'][:100]}...")
+        response = sample.get('conversations', [{}])
+        if len(response) > 1:
+            print(f"  Response: {response[1].get('value', 'N/A')[:100]}...")
     
     print(f"\n📁 Files saved:")
     print(f"  Train: {train_path}")

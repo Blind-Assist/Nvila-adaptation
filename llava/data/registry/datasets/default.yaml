@@ -32,32 +32,22 @@
 
 
 # Walk Dataset - Blind Assistance Navigation
+# Using LLaVADataset from llava.data.dataset_impl.llava
+
 walk-dataset:
+  _target_: llava.data.dataset_impl.llava.LLaVADataset
   data_path: llava/data/registry/datasets/dataset/train.json
-  video_folder: llava/data/registry/datasets/dataset/videos
-  caption_choice: null
-  description: "Walk dataset for blind assistance navigation - training split"
-  data_type: "video"
-  num_video_frames: 4
-  fps: 1.0
-  video_decode_backend: "decord"
-  
+  media_dir: llava/data/registry/datasets/dataset
+  is_video: true
+
 walk-dataset-val:
+  _target_: llava.data.dataset_impl.llava.LLaVADataset
   data_path: llava/data/registry/datasets/dataset/val.json
-  video_folder: llava/data/registry/datasets/dataset/videos
-  caption_choice: null
-  description: "Walk dataset for blind assistance navigation - validation split"
-  data_type: "video"
-  num_video_frames: 4
-  fps: 1.0
-  video_decode_backend: "decord"
+  media_dir: llava/data/registry/datasets/dataset
+  is_video: true
 
 walk-dataset-test:
+  _target_: llava.data.dataset_impl.llava.LLaVADataset
   data_path: llava/data/registry/datasets/dataset/test.json
-  video_folder: llava/data/registry/datasets/dataset/videos
-  caption_choice: null
-  description: "Walk dataset for blind assistance navigation - test split"
-  data_type: "video"
-  num_video_frames: 4
-  fps: 1.0
-  video_decode_backend: "decord"
+  media_dir: llava/data/registry/datasets/dataset
+  is_video: true
